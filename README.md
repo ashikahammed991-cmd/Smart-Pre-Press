@@ -84,3 +84,7 @@ Data Merge is no longer a button in the top bar. Open it in the Vector Editor: *
 
 ## v1.10.3
 The Data Merge panel can be dragged by its title bar (position remembered) and resized from its corner.
+
+## v1.11.0 – Barcodes in Data Merge
+Right-click a field in the Data Merge panel → **Generate Barcode** → pick a type. Before that, select in the editor the rectangle (no fill) that marks where the barcode goes. When you create the merged PDF, each record's value is drawn there as a vector barcode.
+Types: EAN-13, EAN-8, UPC-A, UPC-E, EAN-2/5, Code 128, GS1-128, Code 39, Code 93, ITF, ITF-14, Codabar, MSI, Pharmacode, QR Code, Data Matrix, PDF417, Aztec. Keep the barcode column as Text in Excel.
