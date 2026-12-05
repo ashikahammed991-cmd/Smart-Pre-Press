@@ -91,3 +91,9 @@ Types: EAN-13, EAN-8, UPC-A, UPC-E, EAN-2/5, Code 128, GS1-128, Code 39, Code 93
 
 ## v1.11.1
 Fix: build error "Cannot find module bwip-js" (type declaration added).
+
+## v1.11.2
+Barcode placement: each barcode can fill the selected area, or sit above/below the selected object (e.g. the number text) with its own width and height in mm. "Print the number" is off by default.
+
+## v1.11.3
+Barcodes are drawn on the artboard in the editor as a preview (removed automatically while the merged PDF is made).

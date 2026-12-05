@@ -38,7 +38,7 @@ export const BARCODE_TYPES: BarcodeType[] = [
 export const typeById = (id: string): BarcodeType | undefined => BARCODE_TYPES.find((t) => t.id === id);
 
 export type Rendered =
-  | { kind: "bars"; bars: Array<[number, number]>; width: number; caption: string }
+  | { kind: "bars"; bars: Array<[number, number]>; width: number; caption: string; frame?: number } // frame: thickness in modules of the bearer bars round the code (ITF-14)
   | { kind: "path"; path: string; width: number; height: number; caption: string };
 
 // ---- helpers --------------------------------------------------------------------------------
@@ -314,7 +314,10 @@ export async function renderBarcode(typeId: string, raw: string): Promise<Render
 /** A small SVG of a rendered barcode, for the panel's preview. */
 export function barcodeSvg(r: Rendered, h = 36): string {
   if (r.kind === "bars") {
-    const rects = r.bars.map(([x, w]) => `<rect x="${x}" y="0" width="${w}" height="100"/>`).join("");
+    const t = r.frame ? Math.min(20, (r.frame / r.width) * 100 * 2.2) : 0; // frame thickness in the 100-high box
+    const rects =
+      r.bars.map(([x, w]) => `<rect x="${x}" y="${t}" width="${w}" height="${100 - 2 * t}"/>`).join("") +
+      (t ? `<rect x="0" y="0" width="${r.width}" height="${t}"/><rect x="0" y="${100 - t}" width="${r.width}" height="${t}"/><rect x="0" y="0" width="${r.frame}" height="100"/><rect x="${r.width - (r.frame ?? 0)}" y="0" width="${r.frame}" height="100"/>` : "");
     const wpx = Math.round((r.width / 100) * h * 2.2);
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${r.width} 100" preserveAspectRatio="none" width="${wpx}" height="${h}" fill="#000"><rect x="0" y="0" width="${r.width}" height="100" fill="#fff"/>${rects}</svg>`;
   }

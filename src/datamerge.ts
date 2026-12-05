@@ -25,6 +25,75 @@ interface BcBind {
   y: number;
   w: number;
   h: number;
+  mode: "fill" | "above" | "below"; // fill = the selected area itself; above/below = next to the selected object
+  wMm: number; // size used by above/below
+  hMm: number;
+}
+
+/** The barcode rectangle in PDF points (origin bottom-left) for one placement. */
+function bcGeom(b: BcBind, k: number, abr: { x: number; y: number }, ph: number): { left: number; bottom: number; rw: number; rh: number } {
+  const sw = b.w * k;
+  const sh = b.h * k;
+  const sl = (b.x - abr.x) * k;
+  const st = (b.y - abr.y) * k; // distance of the object's top edge from the page top
+  if (b.mode === "fill") return { left: sl, bottom: ph - st - sh, rw: sw, rh: sh };
+  const rw = b.wMm * MM;
+  const rh = b.hMm * MM;
+  const gap = 1 * MM;
+  const left = sl + (sw - rw) / 2;
+  return { left, bottom: b.mode === "above" ? ph - (st - gap) : ph - (st + sh + gap) - rh, rw, rh };
+}
+
+/** The barcode's rectangle in document units (top-left origin; one unit = one point). */
+function bcRectDoc(b: BcBind): { x: number; y: number; w: number; h: number } {
+  if (b.mode === "fill") return { x: b.x, y: b.y, w: b.w, h: b.h };
+  const w = b.wMm * MM;
+  const h = b.hMm * MM;
+  const gap = 1 * MM;
+  return { x: b.x + (b.w - w) / 2, y: b.mode === "above" ? b.y - gap - h : b.y + b.h + gap, w, h };
+}
+
+/** SVG path data of a rendered barcode placed in `r` (document units), for the editor's preview. */
+function bcPathData(code: Rendered, r: { x: number; y: number; w: number; h: number }, textH: number): string {
+  const areaH = r.h - textH;
+  const f = (n: number): string => String(Math.round(n * 1000) / 1000);
+  if (code.kind === "bars") {
+    const sx = r.w / code.width;
+    const t = code.frame ? Math.min(code.frame * sx, areaH * 0.2) : 0;
+    let d = code.bars.map(([x, w]) => `M${f(r.x + x * sx)} ${f(r.y + t)}h${f(w * sx)}v${f(areaH - 2 * t)}h${f(-w * sx)}Z`).join("");
+    if (t) {
+      const fx = (code.frame ?? 0) * sx;
+      d += `M${f(r.x)} ${f(r.y)}h${f(r.w)}v${f(t)}h${f(-r.w)}Z`;
+      d += `M${f(r.x)} ${f(r.y + areaH - t)}h${f(r.w)}v${f(t)}h${f(-r.w)}Z`;
+      d += `M${f(r.x)} ${f(r.y + t)}h${f(fx)}v${f(areaH - 2 * t)}h${f(-fx)}Z`;
+      d += `M${f(r.x + r.w - fx)} ${f(r.y + t)}h${f(fx)}v${f(areaH - 2 * t)}h${f(-fx)}Z`;
+    }
+    return d;
+  }
+  const k = Math.min(r.w / code.width, areaH / code.height);
+  const ox = r.x + (r.w - code.width * k) / 2;
+  const oy = r.y + (areaH - code.height * k) / 2;
+  const toks = code.path.match(/[a-zA-Z]|-?\d*\.?\d+(?:e[-+]?\d+)?/g) ?? [];
+  let out = "";
+  let cmd = "";
+  for (let i = 0; i < toks.length; ) {
+    if (/[a-zA-Z]/.test(toks[i])) {
+      cmd = toks[i++];
+      if (cmd === "Z" || cmd === "z") out += "Z";
+      continue;
+    }
+    const n = (): number => Number(toks[i++]);
+    switch (cmd) {
+      case "M": case "L": out += `${cmd}${f(ox + n() * k)} ${f(oy + n() * k)}`; if (cmd === "M") cmd = "L"; break;
+      case "m": case "l": out += `${cmd}${f(n() * k)} ${f(n() * k)}`; if (cmd === "m") cmd = "l"; break;
+      case "H": out += `H${f(ox + n() * k)}`; break;
+      case "V": out += `V${f(oy + n() * k)}`; break;
+      case "h": out += `h${f(n() * k)}`; break;
+      case "v": out += `v${f(n() * k)}`; break;
+      default: throw new Error("preview: unsupported path command " + cmd);
+    }
+  }
+  return out;
 }
 
 function drawBarcode(page: PDFPage, font: PDFFont, r: Rendered, left: number, bottom: number, rw: number, rh: number, showText: boolean): void {
@@ -34,7 +103,16 @@ function drawBarcode(page: PDFPage, font: PDFFont, r: Rendered, left: number, bo
   const areaBottom = bottom + textH;
   if (r.kind === "bars") {
     const sx = rw / r.width;
-    for (const [x, w] of r.bars) page.drawRectangle({ x: left + x * sx, y: areaBottom, width: w * sx, height: areaH, color: black, borderWidth: 0 });
+    const t = r.frame ? Math.min(r.frame * sx, areaH * 0.2) : 0;
+    for (const [x, w] of r.bars) page.drawRectangle({ x: left + x * sx, y: areaBottom + t, width: w * sx, height: areaH - 2 * t, color: black, borderWidth: 0 });
+    if (t) {
+      const fx = (r.frame ?? 0) * sx;
+      const box = (x: number, y: number, w: number, h: number): void => page.drawRectangle({ x, y, width: w, height: h, color: black, borderWidth: 0 });
+      box(left, areaBottom, rw, t);
+      box(left, areaBottom + areaH - t, rw, t);
+      box(left, areaBottom + t, fx, areaH - 2 * t);
+      box(left + rw - fx, areaBottom + t, fx, areaH - 2 * t);
+    }
   } else {
     const k = Math.min(rw / r.width, areaH / r.height);
     const dw = r.width * k;
@@ -84,8 +162,8 @@ export function initDataMerge(): void {
       <div id="dm-fields"></div>
       <div id="dm-bc-wrap" hidden>
         <div class="dm-title">Barcodes</div>
-        <label class="dm-row"><input type="checkbox" id="dm-bc-text" checked /> Print the number under the barcode</label>
-        <div id="dm-bc"><span class="dm-dim">None yet. In the editor select a rectangle where the barcode should go, then right-click a field → Generate Barcode.</span></div>
+        <label class="dm-row"><input type="checkbox" id="dm-bc-text" /> Print the number under the barcode (leave off if the tag already shows it)</label>
+        <div id="dm-bc"><span class="dm-dim">None yet. In the editor select a rectangle where the barcode should go (or the number text, to put the barcode above it), then right-click a field → Generate Barcode.</span></div>
       </div>
       <div id="dm-prev" hidden>
         <div class="dm-title">Preview</div>
@@ -170,6 +248,7 @@ export function initDataMerge(): void {
   const bcWrap = $("dm-bc-wrap");
   const bcList = $("dm-bc");
   const bcText = $<HTMLInputElement>("dm-bc-text");
+  bcText.addEventListener("change", () => void redrawPreview());
 
   const ctx = document.createElement("div");
   ctx.id = "dm-ctx";
@@ -211,9 +290,56 @@ export function initDataMerge(): void {
         const i = bcs.indexOf(b);
         if (i >= 0) bcs.splice(i, 1);
         void refreshBarcodes();
+        void redrawPreview();
       });
       row.append(pre, lab, del);
       bcList.appendChild(row);
+      const opt = document.createElement("div");
+      opt.className = "dm-bc-opt";
+      const sel = document.createElement("select");
+      for (const [v, t] of [["fill", "Fill the selected area"], ["above", "Above the selected object"], ["below", "Below the selected object"]] as const) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = t;
+        sel.appendChild(o);
+      }
+      sel.value = b.mode;
+      const mk = (label: string, val: number, set: (n: number) => void): HTMLInputElement => {
+        const l = document.createElement("label");
+        l.textContent = label + " ";
+        const inp = document.createElement("input");
+        inp.type = "number";
+        inp.min = "3";
+        inp.step = "1";
+        inp.value = String(val);
+        inp.addEventListener("change", () => {
+          const n = Number(inp.value);
+          if (n > 0) {
+            set(n);
+            void redrawPreview();
+          }
+        });
+        l.appendChild(inp);
+        opt.appendChild(l);
+        return inp;
+      };
+      opt.prepend(sel);
+      const wIn = mk("W", b.wMm, (n) => (b.wMm = n));
+      const hIn = mk("H", b.hMm, (n) => (b.hMm = n));
+      const sync = (): void => {
+        wIn.disabled = hIn.disabled = b.mode === "fill";
+      };
+      sel.addEventListener("change", () => {
+        b.mode = sel.value as BcBind["mode"];
+        sync();
+        void redrawPreview();
+      });
+      sync();
+      const mmTxt = document.createElement("span");
+      mmTxt.className = "dm-dim";
+      mmTxt.textContent = "mm";
+      opt.appendChild(mmTxt);
+      bcList.appendChild(opt);
       const col = headers.indexOf(b.field);
       try {
         const r = await renderBarcode(b.type, records[cur]?.[col] ?? "");
@@ -243,12 +369,15 @@ export function initDataMerge(): void {
       const cy = sb.y + sb.height / 2;
       let ab = abs.findIndex((a) => cx >= a.x && cx <= a.x + a.width && cy >= a.y && cy <= a.y + a.height);
       if (ab < 0) ab = 0;
-      const item: BcBind = { field, type, ab, x: sb.x, y: sb.y, w: sb.width, h: sb.height };
+      // a flat object (a line of text) cannot hold a barcode: put the barcode above it
+      const flat = sb.height < sb.width * 0.3;
+      const item: BcBind = { field, type, ab, x: sb.x, y: sb.y, w: sb.width, h: sb.height, mode: flat ? "above" : "fill", wMm: 40, hMm: 12 };
       const same = bcs.findIndex((b) => b.field === field && Math.abs(b.x - item.x) < 0.5 && Math.abs(b.y - item.y) < 0.5);
       if (same >= 0) bcs[same] = item;
       else bcs.push(item);
-      say(`${typeById(type)?.label} barcode set for “${labelOf(field)}” on artboard ${ab + 1}. It is added when you create the merged PDF.`);
+      say(`${typeById(type)?.label} barcode set for “${labelOf(field)}” on artboard ${ab + 1}.`);
       await refreshBarcodes();
+      void redrawPreview();
     } catch (e) {
       say(errText(e), true);
     }
@@ -285,12 +414,68 @@ export function initDataMerge(): void {
         closeCtx();
         for (let i = bcs.length - 1; i >= 0; i--) if (bcs[i].field === field) bcs.splice(i, 1);
         void refreshBarcodes();
+        void redrawPreview();
       });
       ctx.appendChild(rm);
     }
     ctx.hidden = false;
     ctx.style.left = Math.max(4, Math.min(x, window.innerWidth - ctx.offsetWidth - 8)) + "px";
     ctx.style.top = Math.max(4, Math.min(y, window.innerHeight - ctx.offsetHeight - 8)) + "px";
+  };
+
+
+  // ---- preview of the barcodes on the artboard (removed again before the merged PDF is made) ----
+  let pvIds: number[] = [];
+  let pvBusy = false;
+  let pvAgain = false;
+  const clearPreview = async (): Promise<void> => {
+    const ed = editor();
+    if (!ed?.execute || !pvIds.length) return;
+    const ids = pvIds;
+    pvIds = [];
+    try {
+      await ed.execute("object.delete", { ids });
+    } catch {
+      try {
+        await ed.execute("select.set", { ids });
+        await ed.execute("edit.clear", {});
+      } catch { /* the objects may already be gone */ }
+    }
+  };
+  const redrawPreview = async (): Promise<void> => {
+    if (pvBusy) {
+      pvAgain = true;
+      return;
+    }
+    pvBusy = true;
+    try {
+      do {
+        pvAgain = false;
+        const ed = editor();
+        await clearPreview();
+        if (!ed?.execute || !bcs.length || !headers.length) break;
+        for (const b of bcs) {
+          try {
+            const code = await renderBarcode(b.type, records[cur]?.[headers.indexOf(b.field)] ?? "");
+            const rc = bcRectDoc(b);
+            const textH = bcText.checked && code.caption ? rc.h * 0.18 : 0;
+            const made = await ed.execute("path.create", { d: bcPathData(code, rc, textH) });
+            const id = made?.id as number;
+            await ed.execute("paint.setFill", { id, color: "#000000", focus: false });
+            await ed.execute("paint.setStroke", { id, none: true, focus: false });
+            pvIds.push(id);
+            if (textH > 0) {
+              const size = textH * 0.9;
+              const t = await ed.execute("text.create", { x: rc.x + rc.w / 2, y: rc.y + rc.h - textH * 0.2, text: code.caption, size, justify: "center" });
+              if (typeof t?.id === "number") pvIds.push(t.id);
+            }
+          } catch { /* a bad value shows as ⚠ in the list; nothing is drawn for it */ }
+        }
+        await ed.execute("select.none", {}).catch(() => undefined);
+      } while (pvAgain);
+    } finally {
+      pvBusy = false;
+    }
   };
 
   const showRecord = async (i: number): Promise<void> => {
@@ -303,6 +488,7 @@ export function initDataMerge(): void {
       if (r && typeof r === "object" && r.warning) say(String(r.warning));
       else say("");
       void refreshBarcodes();
+      void redrawPreview();
     } catch (e) {
       say(errText(e), true);
     }
@@ -405,6 +591,7 @@ export function initDataMerge(): void {
       const make = $<HTMLButtonElement>("dm-make");
       make.disabled = true;
       try {
+        await clearPreview(); // the preview barcodes must not be exported with the artboard
         const out = await PDFDocument.create();
         // grid settings (filled in from the first record's size)
         let pg: ReturnType<PDFDocument["addPage"]> | null = null;
@@ -457,9 +644,8 @@ export function initDataMerge(): void {
             for (const b of jobs) {
               const bar = cache.get(b)?.[i - from];
               if (!bar) continue;
-              const rw = b.w * k;
-              const rh = b.h * k;
-              drawBarcode(page, font, bar, (b.x - abr.x) * k, ph - (b.y - abr.y) * k - rh, rw, rh, bcText.checked);
+              const g = bcGeom(b, k, abr, ph);
+              drawBarcode(page, font, bar, g.left, g.bottom, g.rw, g.rh, bcText.checked);
             }
           }
           if (!grid) {
