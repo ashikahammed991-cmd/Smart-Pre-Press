@@ -100,3 +100,6 @@ Barcodes are drawn on the artboard in the editor as a preview (removed automatic
 
 ## v1.11.4
 EAN-13, UPC-A and EAN-8 look like on a pack: longer guard bars and the digits printed one by one under the bars (0 123456 789012 >). Turn on "Print the number under the barcode" to see the digits.
+
+## v1.11.5
+Data Merge panel: a ☰ menu (Select Data Source, Remove Data Source, Create Merged PDF…) and the fields as a list, one per line, with ✓ when linked and ▥ for barcode fields.

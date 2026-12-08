@@ -117,7 +117,7 @@ details.advanced > summary { cursor: pointer; font-weight: 600; margin-bottom: 8
 .dm-title { font-weight: 600; margin-top: 4px; }
 .dm-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .dm-row input[type=number] { width: 64px; }
-#dm-fields { display: flex; flex-wrap: wrap; gap: 6px; }
+#dm-fields { display: flex; flex-direction: column; gap: 3px; }
 .dm-field { padding: 3px 10px; border-radius: 12px; background: #2c3340; }
 #dm-grid[hidden], #dm-prev[hidden], #dm-out[hidden], #dm-fields-title[hidden] { display: none; }
 #dm-msg { font-size: 12px; color: var(--dim); min-height: 16px; }
@@ -139,3 +139,21 @@ details.advanced > summary { cursor: pointer; font-weight: 600; margin-bottom: 8
 .dm-ctx-item { text-align: left; background: transparent; border: 0; padding: 5px 10px; border-radius: 4px; }
 .dm-ctx-item:hover { background: #2c3340; }
 .dm-ctx-rm { color: #ff9b9b; border-top: 1px solid var(--line); margin-top: 4px; }
+
+.dm-bc-opt { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; margin: -2px 0 6px 0; }
+.dm-bc-opt input[type=number] { width: 54px; }
+.dm-bc-opt select { max-width: 170px; }
+
+.dm-hbtns { display: flex; gap: 4px; }
+#dm-dd { position: absolute; top: 38px; right: 8px; z-index: 6; min-width: 200px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.55); padding: 4px; display: flex; flex-direction: column; }
+#dm-dd[hidden] { display: none; }
+#dm-dd button { text-align: left; background: transparent; border: 0; padding: 6px 10px; border-radius: 4px; }
+#dm-dd button:hover:not(:disabled) { background: #2c3340; }
+#dm-dd button:disabled { opacity: .4; }
+.dm-dd-sep { height: 1px; background: var(--line); margin: 4px 0; }
+.dm-frow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 6px; background: #2c3340; cursor: pointer; user-select: none; }
+.dm-frow:hover { background: #343c4b; }
+.dm-frow.on { box-shadow: inset 3px 0 0 #3b82f6; }
+.dm-fmark { color: #7bd88f; font-size: 12px; white-space: nowrap; }
+#dm-out .dm-title { display: flex; justify-content: space-between; align-items: center; }
+#dm-out .dm-title button { padding: 0 8px; }

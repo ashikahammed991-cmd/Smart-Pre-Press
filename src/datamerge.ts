@@ -175,12 +175,18 @@ export function initDataMerge(): void {
   panel.id = "dm-panel";
   panel.hidden = true;
   panel.innerHTML = `
-    <div class="dm-head"><b>Data Merge</b><button id="dm-close" title="Close">×</button></div>
+    <div class="dm-head"><b>Data Merge</b><span class="dm-hbtns"><button id="dm-menu" title="Menu">☰</button><button id="dm-close" title="Close">×</button></span></div>
+    <div id="dm-dd" hidden>
+      <button id="dm-m-pick">Select Data Source…</button>
+      <button id="dm-m-remove" disabled>Remove Data Source</button>
+      <div class="dm-dd-sep"></div>
+      <button id="dm-m-make" disabled>Create Merged PDF…</button>
+    </div>
     <div class="dm-body">
       <button id="dm-pick" class="primary">Select Data Source…</button>
       <input id="dm-file" type="file" accept=".xlsx,.csv,.txt,.tsv" hidden />
       <div id="dm-info" class="dm-dim">No data source yet. Use a CSV or an Excel “Unicode Text” (.txt) file (or .xlsx); the first row holds the field names.</div>
-      <div id="dm-fields-title" class="dm-title" hidden>Fields <span class="dm-dim">– select a text object in the editor, then click a field. Right-click a field to make it a barcode.</span></div>
+      <div id="dm-fields-title" class="dm-title" hidden>Fields <span class="dm-dim">– select a text object in the editor, then click a field (✓ = linked). Right-click a field to make it a barcode.</span></div>
       <div id="dm-fields"></div>
       <div id="dm-bc-wrap" hidden>
         <div class="dm-title">Barcodes</div>
@@ -192,7 +198,7 @@ export function initDataMerge(): void {
         <div class="dm-row"><button id="dm-back">◀</button><span id="dm-rec">1 / 1</span><button id="dm-next">▶</button></div>
       </div>
       <div id="dm-out" hidden>
-        <div class="dm-title">Create Merged PDF</div>
+        <div class="dm-title">Create Merged PDF <button id="dm-out-x" title="Close">×</button></div>
         <div class="dm-row">Records <input id="dm-from" type="number" min="1" value="1" /> to <input id="dm-to" type="number" min="1" value="1" /></div>
         <div class="dm-row">Template artboard <input id="dm-ab" type="number" min="1" value="1" /></div>
         <label class="dm-row"><input type="radio" name="dm-mode" value="single" checked /> One record per page</label>
@@ -202,7 +208,7 @@ export function initDataMerge(): void {
           <div class="dm-row">Margin <input id="dm-mg" type="number" value="10" /> Gap <input id="dm-gp" type="number" value="3" /> mm</div>
           <div class="dm-row">Columns <input id="dm-cols" type="number" min="0" value="0" /> Rows <input id="dm-rows" type="number" min="0" value="0" /> <span class="dm-dim">(0 = fill the page)</span></div>
         </div>
-        <button id="dm-make" class="primary">Create Merged PDF…</button>
+        <button id="dm-make" class="primary">Create</button>
       </div>
       <div id="dm-msg"></div>
     </div>`;
@@ -251,6 +257,8 @@ export function initDataMerge(): void {
   let names: string[] = [];
   let records: string[][] = [];
   const bcs: BcBind[] = [];
+  const boundSet = new Set<string>(); // fields that were linked to an object in the editor
+  const fieldRows = new Map<string, HTMLElement>();
   let headers: string[] = [];
   let count = 0;
   let cur = 0;
@@ -268,6 +276,18 @@ export function initDataMerge(): void {
   // ---- barcodes: right-click a field, pick a type -------------------------------------------
   const labelOf = (h: string): string => h.replace(/^[#@]/, "");
   const bcWrap = $("dm-bc-wrap");
+  /** The mark next to each field: ✓ once it is linked, ▥ with the type when it is a barcode. */
+  const updateMarks = (): void => {
+    for (const [h, row] of fieldRows) {
+      const mark = row.querySelector<HTMLElement>(".dm-fmark")!;
+      const bc = bcs.filter((b) => b.field === h);
+      const parts: string[] = [];
+      if (boundSet.has(h)) parts.push("✓");
+      if (bc.length) parts.push("▥ " + [...new Set(bc.map((b) => typeById(b.type)?.label ?? b.type))].join(", "));
+      mark.textContent = parts.join("  ");
+      row.classList.toggle("on", parts.length > 0);
+    }
+  };
   const bcList = $("dm-bc");
   const bcText = $<HTMLInputElement>("dm-bc-text");
   bcText.addEventListener("change", () => void redrawPreview());
@@ -288,6 +308,7 @@ export function initDataMerge(): void {
   window.addEventListener("blur", closeCtx);
 
   const refreshBarcodes = async (): Promise<void> => {
+    updateMarks();
     bcWrap.hidden = headers.length === 0;
     bcList.textContent = "";
     if (!bcs.length) {
@@ -528,6 +549,64 @@ export function initDataMerge(): void {
   $("dm-close").addEventListener("click", () => (panel.hidden = true));
   $("dm-pick").addEventListener("click", () => $<HTMLInputElement>("dm-file").click());
 
+  // ☰ menu: Select / Remove Data Source, Create Merged PDF…
+  const dd = $("dm-dd");
+  const syncMenu = (): void => {
+    $<HTMLButtonElement>("dm-m-remove").disabled = headers.length === 0;
+    $<HTMLButtonElement>("dm-m-make").disabled = headers.length === 0;
+  };
+  $("dm-menu").addEventListener("click", (e) => {
+    e.stopPropagation();
+    dd.hidden = !dd.hidden;
+  });
+  panel.addEventListener("pointerdown", (e) => {
+    if (!dd.hidden && !dd.contains(e.target as Node) && e.target !== $("dm-menu")) dd.hidden = true;
+  });
+  $("dm-m-pick").addEventListener("click", () => {
+    dd.hidden = true;
+    $<HTMLInputElement>("dm-file").click();
+  });
+  $("dm-m-make").addEventListener("click", () => {
+    dd.hidden = true;
+    $("dm-out").hidden = false;
+    $("dm-out").scrollIntoView({ block: "nearest" });
+  });
+  $("dm-out-x").addEventListener("click", () => ($("dm-out").hidden = true));
+  $("dm-m-remove").addEventListener("click", () => {
+    dd.hidden = true;
+    void (async () => {
+      const a = editor();
+      try {
+        say("Removing the data source…");
+        await clearPreview();
+        if (a?.execute && names.length) {
+          await a.execute("dataset.delete", { names }).catch(() => undefined);
+          const vars = headers.map((h) => h.replace(/^[#@]/, ""));
+          await a.execute("variable.delete", { names: vars }).catch(() => undefined);
+        }
+        names = [];
+        headers = [];
+        records = [];
+        count = 0;
+        cur = 0;
+        bcs.length = 0;
+        boundSet.clear();
+        fieldRows.clear();
+        $("dm-fields").textContent = "";
+        $("dm-fields-title").hidden = true;
+        $("dm-prev").hidden = true;
+        $("dm-out").hidden = true;
+        bcWrap.hidden = true;
+        $("dm-info").textContent = "No data source yet. Use a CSV or an Excel “Unicode Text” (.txt) file (or .xlsx); the first row holds the field names.";
+        syncMenu();
+        void refreshBarcodes();
+        say("Data source removed. The text in the layout stays as it was last shown.");
+      } catch (e) {
+        say(errText(e), true);
+      }
+    })();
+  });
+
   $<HTMLInputElement>("dm-file").addEventListener("change", (ev) => {
     const f = (ev.target as HTMLInputElement).files?.[0];
     (ev.target as HTMLInputElement).value = "";
@@ -552,10 +631,19 @@ export function initDataMerge(): void {
         $("dm-info").textContent = `${f.name}: ${count} records, ${headers.length} fields.`;
         const fields = $("dm-fields");
         fields.textContent = "";
+        fieldRows.clear();
+        boundSet.clear();
         for (const h of headers) {
-          const b = document.createElement("button");
-          b.className = "dm-field";
-          b.textContent = h.replace(/^[#@]/, "");
+          const label = h.replace(/^[#@]/, "");
+          const b = document.createElement("div");
+          b.className = "dm-frow";
+          b.tabIndex = 0;
+          const nm = document.createElement("span");
+          nm.className = "dm-fname";
+          nm.textContent = label;
+          const mk = document.createElement("span");
+          mk.className = "dm-fmark";
+          b.append(nm, mk);
           b.title = h.startsWith("@") ? "Image field" : h.startsWith("#") ? "Show/hide field" : "Text field: binds the selected text object";
           b.addEventListener("contextmenu", (ev) => {
             ev.preventDefault();
@@ -566,19 +654,26 @@ export function initDataMerge(): void {
               const ed = editor();
               if (!ed?.execute) return;
               try {
-                const r = await ed.execute("variable.bind", { variable: h.replace(/^[#@]/, "") });
-                say(r && (r.bound?.length ?? r.bound) ? `Bound to “${b.textContent}”.` : r && r.already?.length ? `Already bound to “${b.textContent}”.` : `Select an object in the editor first, then click “${b.textContent}”.`);
+                const r = await ed.execute("variable.bind", { variable: label });
+                const ok = !!(r && (r.bound?.length ?? r.bound));
+                const already = !!(r && r.already?.length);
+                if (ok || already) {
+                  boundSet.add(h);
+                  updateMarks();
+                }
+                say(ok ? `Linked to “${label}”.` : already ? `Already linked to “${label}”.` : `Select an object in the editor first, then click “${label}”.`);
               } catch (e) {
                 say(errText(e), true);
               }
             })();
           });
+          fieldRows.set(h, b);
           fields.appendChild(b);
         }
         $("dm-fields-title").hidden = false;
         void refreshBarcodes();
         $("dm-prev").hidden = false;
-        $("dm-out").hidden = false;
+        syncMenu();
         $<HTMLInputElement>("dm-from").value = "1";
         $<HTMLInputElement>("dm-to").value = String(count);
         $<HTMLInputElement>("dm-to").max = String(count);

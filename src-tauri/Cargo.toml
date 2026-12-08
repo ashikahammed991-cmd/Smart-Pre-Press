@@ -1,6 +1,6 @@
 [package]
 name = "smart-pre-press"
-version = "1.11.4"
+version = "1.11.5"
 description = "Smart Pre-Press - open-source vector graphics editor"
 edition = "2021"
 
