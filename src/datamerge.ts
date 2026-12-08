@@ -60,7 +60,12 @@ function bcPathData(code: Rendered, r: { x: number; y: number; w: number; h: num
   if (code.kind === "bars") {
     const sx = r.w / code.width;
     const t = code.frame ? Math.min(code.frame * sx, areaH * 0.2) : 0;
-    let d = code.bars.map(([x, w]) => `M${f(r.x + x * sx)} ${f(r.y + t)}h${f(w * sx)}v${f(areaH - 2 * t)}h${f(-w * sx)}Z`).join("");
+    let d = code.bars
+      .map(([x, w, tall]) => {
+        const ext = tall && textH > 0 ? textH * 0.55 : 0;
+        return `M${f(r.x + x * sx)} ${f(r.y + t)}h${f(w * sx)}v${f(areaH - 2 * t + ext)}h${f(-w * sx)}Z`;
+      })
+      .join("");
     if (t) {
       const fx = (code.frame ?? 0) * sx;
       d += `M${f(r.x)} ${f(r.y)}h${f(r.w)}v${f(t)}h${f(-r.w)}Z`;
@@ -98,13 +103,18 @@ function bcPathData(code: Rendered, r: { x: number; y: number; w: number; h: num
 
 function drawBarcode(page: PDFPage, font: PDFFont, r: Rendered, left: number, bottom: number, rw: number, rh: number, showText: boolean): void {
   const black = rgb(0, 0, 0);
-  const textH = showText && r.caption ? rh * 0.18 : 0;
+  const labelled = r.kind === "bars" && !!r.labels;
+  const textH = showText && (r.caption || labelled) ? rh * 0.18 : 0;
   const areaH = rh - textH;
   const areaBottom = bottom + textH;
   if (r.kind === "bars") {
     const sx = rw / r.width;
     const t = r.frame ? Math.min(r.frame * sx, areaH * 0.2) : 0;
-    for (const [x, w] of r.bars) page.drawRectangle({ x: left + x * sx, y: areaBottom + t, width: w * sx, height: areaH - 2 * t, color: black, borderWidth: 0 });
+    for (const [x, w, tall] of r.bars) {
+      // the guard bars of EAN/UPC reach down into the digit line
+      const ext = tall && textH > 0 ? textH * 0.55 : 0;
+      page.drawRectangle({ x: left + x * sx, y: areaBottom + t - ext, width: w * sx, height: areaH - 2 * t + ext, color: black, borderWidth: 0 });
+    }
     if (t) {
       const fx = (r.frame ?? 0) * sx;
       const box = (x: number, y: number, w: number, h: number): void => page.drawRectangle({ x, y, width: w, height: h, color: black, borderWidth: 0 });
@@ -120,7 +130,19 @@ function drawBarcode(page: PDFPage, font: PDFFont, r: Rendered, left: number, bo
     // pdf-lib draws an SVG path from its top-left corner, y pointing down
     page.drawSvgPath(r.path, { x: left + (rw - dw) / 2, y: areaBottom + areaH - (areaH - dh) / 2, scale: k, color: black, borderWidth: 0 });
   }
-  if (textH > 0) {
+  if (textH > 0 && r.kind === "bars" && r.labels) {
+    // digits one by one under their bars, like on a pack: 0 | 123456 | 789012 >
+    const sx = rw / r.width;
+    const size = Math.min(textH * 0.85, (7 * sx) / 0.62);
+    for (const g of r.labels) {
+      const cell = g.span / g.t.length;
+      for (let i = 0; i < g.t.length; i++) {
+        const cx = left + (g.cx - g.span / 2 + (i + 0.5) * cell) * sx;
+        const wd = font.widthOfTextAtSize(g.t[i], size);
+        page.drawText(g.t[i], { x: cx - wd / 2, y: bottom + textH * 0.12, size, font, color: black });
+      }
+    }
+  } else if (textH > 0) {
     let size = textH * 0.9;
     const tw = font.widthOfTextAtSize(r.caption, size);
     if (tw > rw * 0.98) size *= (rw * 0.98) / tw;
@@ -458,16 +480,20 @@ export function initDataMerge(): void {
           try {
             const code = await renderBarcode(b.type, records[cur]?.[headers.indexOf(b.field)] ?? "");
             const rc = bcRectDoc(b);
-            const textH = bcText.checked && code.caption ? rc.h * 0.18 : 0;
+            const textH = bcText.checked && (code.caption || (code.kind === "bars" && code.labels)) ? rc.h * 0.18 : 0;
             const made = await ed.execute("path.create", { d: bcPathData(code, rc, textH) });
             const id = made?.id as number;
             await ed.execute("paint.setFill", { id, color: "#000000", focus: false });
             await ed.execute("paint.setStroke", { id, none: true, focus: false });
             pvIds.push(id);
             if (textH > 0) {
-              const size = textH * 0.9;
-              const t = await ed.execute("text.create", { x: rc.x + rc.w / 2, y: rc.y + rc.h - textH * 0.2, text: code.caption, size, justify: "center" });
-              if (typeof t?.id === "number") pvIds.push(t.id);
+              const size = textH * 0.85;
+              const sx = rc.w / (code.kind === "bars" ? code.width : 1);
+              const parts = code.kind === "bars" && code.labels ? code.labels.map((g) => ({ t: g.t, cx: rc.x + g.cx * sx })) : [{ t: code.caption, cx: rc.x + rc.w / 2 }];
+              for (const g of parts) {
+                const t = await ed.execute("text.create", { x: g.cx, y: rc.y + rc.h - textH * 0.2, text: g.t, size, justify: "center" });
+                if (typeof t?.id === "number") pvIds.push(t.id);
+              }
             }
           } catch { /* a bad value shows as ⚠ in the list; nothing is drawn for it */ }
         }

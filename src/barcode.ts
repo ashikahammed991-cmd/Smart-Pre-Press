@@ -38,7 +38,14 @@ export const BARCODE_TYPES: BarcodeType[] = [
 export const typeById = (id: string): BarcodeType | undefined => BARCODE_TYPES.find((t) => t.id === id);
 
 export type Rendered =
-  | { kind: "bars"; bars: Array<[number, number]>; width: number; caption: string; frame?: number } // frame: thickness in modules of the bearer bars round the code (ITF-14)
+  | {
+      kind: "bars";
+      bars: Array<[number, number, boolean?]>; // [x, width, longer?] in modules; the guard bars of EAN/UPC are longer
+      width: number;
+      caption: string;
+      frame?: number;
+      labels?: Array<{ t: string; cx: number; span: number }>; // digits printed under (and beside) the code
+    }
   | { kind: "path"; path: string; width: number; height: number; caption: string };
 
 // ---- helpers --------------------------------------------------------------------------------
@@ -109,24 +116,53 @@ const EAN_R = EAN_L.map((p) => p.replace(/./g, (c) => (c === "0" ? "1" : "0")));
 const EAN_G = EAN_R.map((p) => p.split("").reverse().join(""));
 const EAN_PARITY = ["LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"];
 
-function ean13Bits(d13: string): string {
-  const parity = EAN_PARITY[Number(d13[0])];
-  let s = "101";
-  for (let i = 0; i < 6; i++) {
-    const n = Number(d13[i + 1]);
-    s += parity[i] === "L" ? EAN_L[n] : EAN_G[n];
+/** EAN-13, UPC-A and EAN-8 as printed on packs: longer guard bars, digits under the bars. */
+function eanRendered(kind: "ean13" | "upca" | "ean8", d: string): Rendered {
+  const bitsOf = (n: number, g: boolean): string => (g ? EAN_G : EAN_L)[n];
+  const segs: Array<{ bits: string; tall: boolean }> = [];
+  let quietL: number;
+  let quietR: number;
+  const labels: Array<{ t: string; cx: number; span: number }> = [];
+  if (kind === "ean8") {
+    quietL = 7;
+    quietR = 7;
+    segs.push({ bits: "101", tall: true });
+    for (let i = 0; i < 4; i++) segs.push({ bits: EAN_L[Number(d[i])], tall: false });
+    segs.push({ bits: "01010", tall: true });
+    for (let i = 4; i < 8; i++) segs.push({ bits: EAN_R[Number(d[i])], tall: false });
+    segs.push({ bits: "101", tall: true });
+    labels.push({ t: d.slice(0, 4), cx: 7 + 3 + 14, span: 28 }, { t: d.slice(4), cx: 7 + 36 + 14, span: 28 });
+  } else {
+    quietL = 11;
+    quietR = 7;
+    const e = kind === "upca" ? "0" + d : d; // UPC-A is EAN-13 with a leading 0
+    const parity = EAN_PARITY[Number(e[0])];
+    segs.push({ bits: "101", tall: true });
+    for (let i = 0; i < 6; i++) segs.push({ bits: bitsOf(Number(e[i + 1]), parity[i] === "G"), tall: kind === "upca" && i === 0 });
+    segs.push({ bits: "01010", tall: true });
+    for (let i = 7; i < 13; i++) segs.push({ bits: EAN_R[Number(e[i])], tall: kind === "upca" && i === 12 });
+    segs.push({ bits: "101", tall: true });
+    if (kind === "ean13") {
+      labels.push({ t: d[0], cx: 6, span: 7 }, { t: d.slice(1, 7), cx: 11 + 3 + 21, span: 42 }, { t: d.slice(7), cx: 11 + 50 + 21, span: 42 }, { t: ">", cx: 11 + 95 + 3, span: 5 });
+    } else {
+      labels.push({ t: d[0], cx: 6, span: 7 }, { t: d.slice(1, 6), cx: 11 + 10 + 17.5, span: 35 }, { t: d.slice(6, 11), cx: 11 + 50 + 17.5, span: 35 }, { t: d[11], cx: 11 + 95 + 4, span: 7 });
+    }
   }
-  s += "01010";
-  for (let i = 7; i < 13; i++) s += EAN_R[Number(d13[i])];
-  return s + "101";
-}
-
-function ean8Bits(d8: string): string {
-  let s = "101";
-  for (let i = 0; i < 4; i++) s += EAN_L[Number(d8[i])];
-  s += "01010";
-  for (let i = 4; i < 8; i++) s += EAN_R[Number(d8[i])];
-  return s + "101";
+  const bars: Array<[number, number, boolean?]> = [];
+  let pos = quietL;
+  for (const sg of segs) {
+    let i = 0;
+    while (i < sg.bits.length) {
+      if (sg.bits[i] === "1") {
+        let j = i;
+        while (j < sg.bits.length && sg.bits[j] === "1") j++;
+        bars.push([pos + i, j - i, sg.tall]);
+        i = j;
+      } else i++;
+    }
+    pos += sg.bits.length;
+  }
+  return { kind: "bars", bars, width: pos + quietR, caption: d, labels };
 }
 
 // ---- Code 128 -------------------------------------------------------------------------------
@@ -272,15 +308,15 @@ export async function renderBarcode(typeId: string, raw: string): Promise<Render
   switch (typeId) {
     case "ean13": {
       const d = withCheck(digitsOnly(text, "EAN-13"), 12, "EAN-13");
-      return { kind: "bars", bars: barsFromBits(ean13Bits(d), 11), width: 11 + 95 + 7, caption: d };
+      return eanRendered("ean13", d);
     }
     case "ean8": {
       const d = withCheck(digitsOnly(text, "EAN-8"), 7, "EAN-8");
-      return { kind: "bars", bars: barsFromBits(ean8Bits(d), 7), width: 7 + 67 + 7, caption: d };
+      return eanRendered("ean8", d);
     }
     case "upca": {
       const d = withCheck(digitsOnly(text, "UPC-A"), 11, "UPC-A");
-      return { kind: "bars", bars: barsFromBits(ean13Bits("0" + d), 11), width: 11 + 95 + 7, caption: d };
+      return eanRendered("upca", d);
     }
     case "code128": {
       const bits = code128Bits(text);
@@ -316,7 +352,7 @@ export function barcodeSvg(r: Rendered, h = 36): string {
   if (r.kind === "bars") {
     const t = r.frame ? Math.min(20, (r.frame / r.width) * 100 * 2.2) : 0; // frame thickness in the 100-high box
     const rects =
-      r.bars.map(([x, w]) => `<rect x="${x}" y="${t}" width="${w}" height="${100 - 2 * t}"/>`).join("") +
+      r.bars.map(([x, w, tall]) => `<rect x="${x}" y="${t}" width="${w}" height="${(tall ? 100 : r.labels ? 84 : 100) - 2 * t}"/>`).join("") +
       (t ? `<rect x="0" y="0" width="${r.width}" height="${t}"/><rect x="0" y="${100 - t}" width="${r.width}" height="${t}"/><rect x="0" y="0" width="${r.frame}" height="100"/><rect x="${r.width - (r.frame ?? 0)}" y="0" width="${r.frame}" height="100"/>` : "");
     const wpx = Math.round((r.width / 100) * h * 2.2);
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${r.width} 100" preserveAspectRatio="none" width="${wpx}" height="${h}" fill="#000"><rect x="0" y="0" width="${r.width}" height="100" fill="#fff"/>${rects}</svg>`;

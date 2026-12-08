@@ -97,3 +97,6 @@ Barcode placement: each barcode can fill the selected area, or sit above/below t
 
 ## v1.11.3
 Barcodes are drawn on the artboard in the editor as a preview (removed automatically while the merged PDF is made).
+
+## v1.11.4
+EAN-13, UPC-A and EAN-8 look like on a pack: longer guard bars and the digits printed one by one under the bars (0 123456 789012 >). Turn on "Print the number under the barcode" to see the digits.
