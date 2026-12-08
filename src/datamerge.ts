@@ -711,6 +711,7 @@ export function initDataMerge(): void {
       const grid = (panel.querySelector('input[name="dm-mode"]:checked') as HTMLInputElement).value === "grid";
       const make = $<HTMLButtonElement>("dm-make");
       make.disabled = true;
+      let finalMsg = null as [string, boolean] | null; // shown after the preview refresh, which clears the message line
       try {
         await clearPreview(); // the preview barcodes must not be exported with the artboard
         const out = await PDFDocument.create();
@@ -773,7 +774,13 @@ export function initDataMerge(): void {
             const [p] = await out.copyPages(src, [0]);
             out.addPage(p);
           } else {
-            const [emb] = await out.embedPdf(src, [0]);
+            let emb: Awaited<ReturnType<PDFDocument["embedPage"]>>;
+            try {
+              [emb] = await out.embedPdf(src, [0]);
+            } catch {
+              const [cp] = await out.copyPages(src, [0]); // some PDFs only embed this way
+              emb = await out.embedPage(cp);
+            }
             if (i === from) {
               tw = emb.width;
               th = emb.height;
@@ -793,12 +800,13 @@ export function initDataMerge(): void {
         }
         const bytes = await out.save();
         const ok = await saveBytes("merged.pdf", bytes, "pdf", "PDF");
-        say(ok ? `Merged PDF saved: ${out.getPageCount()} page(s) from ${to - from + 1} record(s).` : "Cancelled.");
+        finalMsg = [ok ? `Merged PDF saved: ${out.getPageCount()} page(s) from ${to - from + 1} record(s).` : "Cancelled.", false];
       } catch (e) {
-        say(errText(e), true);
+        finalMsg = [errText(e), true];
       } finally {
         make.disabled = false;
-        void showRecord(cur);
+        await showRecord(cur);
+        if (finalMsg) say(finalMsg[0], finalMsg[1]);
       }
     })();
   });

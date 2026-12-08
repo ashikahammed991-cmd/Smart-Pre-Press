@@ -103,3 +103,8 @@ EAN-13, UPC-A and EAN-8 look like on a pack: longer guard bars and the digits pr
 
 ## v1.11.5
 Data Merge panel: a ☰ menu (Select Data Source, Remove Data Source, Create Merged PDF…) and the fields as a list, one per line, with ✓ when linked and ▥ for barcode fields.
+
+## v1.11.6
+- Files dragged from a folder into the Vector Editor now open/place (the window no longer swallows the drop).
+- "Recent Files" menu in the top bar: the last 12 files opened or dropped in the editor, kept between runs.
+- Create Merged PDF: the result or error message now stays visible; "several records per page" has a fallback for PDFs that cannot be embedded directly.
