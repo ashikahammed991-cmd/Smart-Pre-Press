@@ -204,6 +204,7 @@ export function initDataMerge(): void {
         <label class="dm-row"><input type="radio" name="dm-mode" value="single" checked /> One record per page</label>
         <label class="dm-row"><input type="radio" name="dm-mode" value="grid" /> Multiple records per page</label>
         <div id="dm-grid" hidden>
+          <label class="dm-row"><input type="checkbox" id="dm-gprev" checked /> Preview on artboard</label>
           <div class="dm-dim">Select the first tag in the editor (the whole tag, grouped), then press the button. The other tags follow it in rows and columns.</div>
           <div class="dm-row"><button id="dm-tag">Use selection as first tag</button></div>
           <div id="dm-tag-info" class="dm-dim">No first tag set yet.</div>
@@ -474,6 +475,15 @@ export function initDataMerge(): void {
   let pvIds: number[] = [];
   let pvBusy = false;
   let pvAgain = false;
+  let pvBase = -1; // history length before the preview was drawn
+  let pvEnd = -1; // history length right after it was drawn
+  const histLen = async (): Promise<number> => {
+    const ed = editor();
+    const info = await ed?.execute?.("document.inspect", { depth: 0 });
+    return Array.isArray(info?.history) ? info.history.length : -1;
+  };
+  const gridOn = (): boolean =>
+    (panel.querySelector('input[name="dm-mode"]:checked') as HTMLInputElement).value === "grid" && $<HTMLInputElement>("dm-gprev").checked;
   const clearPreview = async (): Promise<void> => {
     const ed = editor();
     if (!ed?.execute || !pvIds.length) return;
@@ -498,8 +508,38 @@ export function initDataMerge(): void {
       do {
         pvAgain = false;
         const ed = editor();
+        const h0 = await histLen();
+        if (h0 !== pvEnd) pvBase = h0; // the user did something since: this is the new state without a preview
         await clearPreview();
-        if (!ed?.execute || !bcs.length || !headers.length) break;
+        if (!ed?.execute) break;
+        if (gridOn() && firstTag) {
+          try {
+            const abr = await artboardOf(firstTag.ab);
+            if (abr) {
+              const f = fitOf(firstTag, abr);
+              const gx = num("dm-gx", 0) * MM;
+              const gy = num("dm-gy", 0) * MM;
+              for (let r = 0; r < f.rows; r++) {
+                for (let c = 0; c < f.cols; c++) {
+                  const x = firstTag.x + c * (firstTag.w + gx);
+                  const y = firstTag.y + r * (firstTag.h + gy);
+                  const out = x + firstTag.w > abr.x + abr.width + 0.05 || y + firstTag.h > abr.y + abr.height + 0.05;
+                  const d = `M ${x} ${y} L ${x + firstTag.w} ${y} L ${x + firstTag.w} ${y + firstTag.h} L ${x} ${y + firstTag.h} Z`;
+                  const made = await ed.execute("path.create", { d });
+                  const id = made?.id as number;
+                  await ed.execute("paint.setFill", { id, none: true, focus: false });
+                  await ed.execute("paint.setStroke", { id, color: out ? "#ff0000" : "#0090ff", focus: false });
+                  pvIds.push(id);
+                }
+              }
+            }
+          } catch { /* the preview is only a help */ }
+        }
+        if (!bcs.length || !headers.length) {
+          await ed.execute("select.none", {}).catch(() => undefined);
+          pvEnd = await histLen();
+          break;
+        }
         for (const b of bcs) {
           try {
             const code = await renderBarcode(b.type, records[cur]?.[headers.indexOf(b.field)] ?? "");
@@ -522,6 +562,7 @@ export function initDataMerge(): void {
           } catch { /* a bad value shows as ⚠ in the list; nothing is drawn for it */ }
         }
         await ed.execute("select.none", {}).catch(() => undefined);
+        pvEnd = await histLen();
       } while (pvAgain);
     } finally {
       pvBusy = false;
@@ -747,6 +788,7 @@ export function initDataMerge(): void {
       const f = fitOf(firstTag, abr);
       fitBox.textContent = fitText(f);
       fitBox.className = f.ok ? "ok" : "bad";
+      void redrawPreview();
     } catch (e) {
       fitBox.textContent = errText(e);
       fitBox.className = "bad";
@@ -778,6 +820,55 @@ export function initDataMerge(): void {
     }
   };
   $("dm-tag").addEventListener("click", () => void setTagFromSelection());
+  $("dm-gprev").addEventListener("change", () => void redrawPreview());
+  panel.querySelectorAll('input[name="dm-mode"]').forEach((r) => r.addEventListener("change", () => void redrawPreview()));
+
+  // Ctrl+Z / Ctrl+Y like everywhere else. The preview drawn on the artboard is taken back first,
+  // so one Ctrl+Z undoes the user's last real step, not a preview step.
+  let undoBusy = false;
+  const doUndo = async (redo: boolean): Promise<void> => {
+    const ed = editor();
+    if (!ed?.execute || undoBusy) return;
+    undoBusy = true;
+    try {
+      if (redo) {
+        await ed.execute("edit.redo", {});
+        return;
+      }
+      const h = await histLen();
+      if (pvIds.length && h === pvEnd && pvBase >= 0) {
+        for (let n = h - pvBase; n > 0; n--) await ed.execute("edit.undo", {});
+      }
+      pvIds = [];
+      await ed.execute("edit.undo", {});
+      pvEnd = -1;
+    } catch { /* nothing to undo */ } finally {
+      undoBusy = false;
+      void redrawPreview();
+    }
+  };
+  const onKey = (e: KeyboardEvent): void => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const t = e.target as HTMLElement | null;
+    if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && (t.ownerDocument === document)) return;
+    const k = e.key.toLowerCase();
+    if (k === "z" && !e.shiftKey) void doUndo(false);
+    else if (k === "y" || (k === "z" && e.shiftKey)) void doUndo(true);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  document.addEventListener("keydown", onKey, true);
+  const hookFrame = (): void => {
+    try {
+      const d = (document.getElementById("vc-frame") as HTMLIFrameElement | null)?.contentDocument;
+      if (d && !(d as unknown as { _sppKey?: boolean })._sppKey) {
+        (d as unknown as { _sppKey?: boolean })._sppKey = true;
+        d.addEventListener("keydown", onKey, true);
+      }
+    } catch { /* cross-origin: the editor's own shortcut stays */ }
+  };
+  setInterval(hookFrame, 1500);
   for (const id of ["dm-rows", "dm-cols", "dm-gx", "dm-gy"]) $(id).addEventListener("input", () => void checkFit());
 
   $("dm-make").addEventListener("click", () => {

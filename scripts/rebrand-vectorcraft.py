@@ -208,3 +208,17 @@ patch("crates/ui-egui/src/menus/tree.rs", add_menu_item, "Window > Data Merge")
 patch("crates/ui-egui/src/menus/ui_commands.rs", add_menu_command, "ui.dataMerge command")
 patch("crates/ui-egui/src/menus/run.rs", add_menu_run, "ui.dataMerge action")
 patch("apps/vectorcraft-web/src/web.rs", add_open_url_hook, "open_url hook")
+
+
+# Ctrl/Cmd-click picks the single object inside a group (instead of "select behind")
+def ctrl_click_leaf(s):
+    s = s.replace("                    && cx.select_behind\n", "                    && false\n", 1)
+    s = s.replace(
+        "                        let top = h.top_object(scope);\n                        let mut out = vec![];",
+        "                        let top = if m.cmd && !m.shift && !m.alt { h.leaf } else { h.top_object(scope) };\n                        let mut out = vec![];",
+        1,
+    )
+    return s
+
+
+patch("crates/tools/src/select.rs", ctrl_click_leaf, "Ctrl-click selects the single object inside a group")

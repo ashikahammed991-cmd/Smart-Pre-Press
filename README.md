@@ -112,3 +112,8 @@ Data Merge panel: a ☰ menu (Select Data Source, Remove Data Source, Create Mer
 ## v1.11.7
 - The "Recent Files" button is removed from the top bar.
 - Data Merge: "Multiple records per page". The tag you select in the template is the first one; rows, columns and gaps (mm) lay out the others from it. If the artboard has no room, the panel shows how much more width/height is needed.
+
+## v1.11.8
+- Multiple records per page: "Preview on artboard" shows an outline for every tag slot (blue = fits, red = outside the artboard). It is removed automatically before the merged PDF is made.
+- Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) work while Data Merge is open; preview drawing is taken back first so one Ctrl+Z undoes your last real step.
+- Ctrl+click selects the single object inside a group.
