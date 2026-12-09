@@ -202,11 +202,14 @@ export function initDataMerge(): void {
         <div class="dm-row">Records <input id="dm-from" type="number" min="1" value="1" /> to <input id="dm-to" type="number" min="1" value="1" /></div>
         <div class="dm-row">Template artboard <input id="dm-ab" type="number" min="1" value="1" /></div>
         <label class="dm-row"><input type="radio" name="dm-mode" value="single" checked /> One record per page</label>
-        <label class="dm-row"><input type="radio" name="dm-mode" value="grid" /> Several records per page</label>
+        <label class="dm-row"><input type="radio" name="dm-mode" value="grid" /> Multiple records per page</label>
         <div id="dm-grid" hidden>
-          <div class="dm-row">Page <input id="dm-pw" type="number" value="210" /> × <input id="dm-ph" type="number" value="297" /> mm</div>
-          <div class="dm-row">Margin <input id="dm-mg" type="number" value="10" /> Gap <input id="dm-gp" type="number" value="3" /> mm</div>
-          <div class="dm-row">Columns <input id="dm-cols" type="number" min="0" value="0" /> Rows <input id="dm-rows" type="number" min="0" value="0" /> <span class="dm-dim">(0 = fill the page)</span></div>
+          <div class="dm-dim">Select the first tag in the editor (the whole tag, grouped), then press the button. The other tags follow it in rows and columns.</div>
+          <div class="dm-row"><button id="dm-tag">Use selection as first tag</button></div>
+          <div id="dm-tag-info" class="dm-dim">No first tag set yet.</div>
+          <div class="dm-row">Rows <input id="dm-rows" type="number" min="0" value="1" /> Columns <input id="dm-cols" type="number" min="0" value="1" /> <span class="dm-dim">(0 = as many as fit)</span></div>
+          <div class="dm-row">Gap: horizontal <input id="dm-gx" type="number" min="0" step="0.5" value="3" /> vertical <input id="dm-gy" type="number" min="0" step="0.5" value="3" /> mm</div>
+          <div id="dm-fit"></div>
         </div>
         <button id="dm-make" class="primary">Create</button>
       </div>
@@ -697,6 +700,86 @@ export function initDataMerge(): void {
     return Number.isFinite(v) ? v : def;
   };
 
+  // ---- Multiple records per page: the tag in the template is the first one; the rest follow it ----
+  interface Tag { x: number; y: number; w: number; h: number; ab: number }
+  let firstTag: Tag | null = null;
+  const tagInfo = $("dm-tag-info");
+  const fitBox = $("dm-fit");
+
+  /** How many rows and columns the artboard holds from the first tag, and what is missing for the wanted ones. */
+  const fitOf = (t: Tag, abr: { x: number; y: number; width: number; height: number }) => {
+    const gx = num("dm-gx", 0) * MM;
+    const gy = num("dm-gy", 0) * MM;
+    const left0 = t.x - abr.x;
+    const top0 = t.y - abr.y;
+    const maxCols = Math.max(0, Math.floor((abr.width - left0 + gx + 0.01) / (t.w + gx)));
+    const maxRows = Math.max(0, Math.floor((abr.height - top0 + gy + 0.01) / (t.h + gy)));
+    const wantCols = Math.floor(num("dm-cols", 1));
+    const wantRows = Math.floor(num("dm-rows", 1));
+    const cols = wantCols > 0 ? wantCols : Math.max(1, maxCols);
+    const rows = wantRows > 0 ? wantRows : Math.max(1, maxRows);
+    const extraW = Math.max(0, left0 + cols * t.w + (cols - 1) * gx - abr.width);
+    const extraH = Math.max(0, top0 + rows * t.h + (rows - 1) * gy - abr.height);
+    return { cols, rows, maxCols, maxRows, extraW, extraH, ok: extraW < 0.05 && extraH < 0.05 && maxCols > 0 && maxRows > 0 };
+  };
+  const fitText = (f: ReturnType<typeof fitOf>): string => {
+    if (f.ok) return `Fits: ${f.cols} × ${f.rows} = ${f.cols * f.rows} tags per page.`;
+    const parts: string[] = [];
+    if (f.extraW > 0.05) parts.push(`${f.cols} columns need ${(f.extraW / MM).toFixed(1)} mm more width (${f.maxCols} column${f.maxCols === 1 ? "" : "s"} fit)`);
+    if (f.extraH > 0.05) parts.push(`${f.rows} rows need ${(f.extraH / MM).toFixed(1)} mm more height (${f.maxRows} row${f.maxRows === 1 ? "" : "s"} fit)`);
+    return "Not enough room on the artboard: " + parts.join("; ") + ".";
+  };
+  const artboardOf = async (ab: number): Promise<{ x: number; y: number; width: number; height: number } | null> => {
+    const a = editor();
+    if (!a?.execute) return null;
+    const info = await a.execute("document.inspect", { depth: 0 });
+    const f = Array.isArray(info?.artboards) ? info.artboards[ab] : null;
+    return f && f.width > 0 ? f : null;
+  };
+  const checkFit = async (): Promise<void> => {
+    if (!firstTag) {
+      fitBox.textContent = "";
+      return;
+    }
+    try {
+      const abr = await artboardOf(firstTag.ab);
+      if (!abr) return;
+      const f = fitOf(firstTag, abr);
+      fitBox.textContent = fitText(f);
+      fitBox.className = f.ok ? "ok" : "bad";
+    } catch (e) {
+      fitBox.textContent = errText(e);
+      fitBox.className = "bad";
+    }
+  };
+  const setTagFromSelection = async (): Promise<boolean> => {
+    const a = editor();
+    if (!a?.execute) return false;
+    try {
+      const info = await a.execute("document.inspect", { depth: 0 });
+      const sb = info?.selectionBounds;
+      if (!sb || !(sb.width > 0) || !(sb.height > 0)) {
+        tagInfo.textContent = "Nothing is selected in the editor. Select the first tag (group it first) and press the button again.";
+        return false;
+      }
+      const abs: Array<{ x: number; y: number; width: number; height: number }> = Array.isArray(info.artboards) ? info.artboards : [];
+      const cx = sb.x + sb.width / 2;
+      const cy = sb.y + sb.height / 2;
+      let ab = abs.findIndex((q) => cx >= q.x && cx <= q.x + q.width && cy >= q.y && cy <= q.y + q.height);
+      if (ab < 0) ab = 0;
+      firstTag = { x: sb.x, y: sb.y, w: sb.width, h: sb.height, ab };
+      $<HTMLInputElement>("dm-ab").value = String(ab + 1);
+      tagInfo.textContent = `First tag: ${(sb.width / MM).toFixed(1)} × ${(sb.height / MM).toFixed(1)} mm on artboard ${ab + 1}.`;
+      await checkFit();
+      return true;
+    } catch (e) {
+      tagInfo.textContent = errText(e);
+      return false;
+    }
+  };
+  $("dm-tag").addEventListener("click", () => void setTagFromSelection());
+  for (const id of ["dm-rows", "dm-cols", "dm-gx", "dm-gy"]) $(id).addEventListener("input", () => void checkFit());
+
   $("dm-make").addEventListener("click", () => {
     void (async () => {
       const a = editor();
@@ -715,22 +798,34 @@ export function initDataMerge(): void {
       try {
         await clearPreview(); // the preview barcodes must not be exported with the artboard
         const out = await PDFDocument.create();
-        // grid settings (filled in from the first record's size)
         let pg: ReturnType<PDFDocument["addPage"]> | null = null;
         let slot = 0;
-        let perPage = 1;
-        let cols = 1;
-        let tw = 0;
-        let th = 0;
         // barcodes of this artboard: check and draw every value before anything is exported
         const jobs = bcs.filter((b) => b.ab === ab);
         const cache = new Map<BcBind, Rendered[]>();
         let abr = { x: 0, y: 0, width: 1, height: 1 };
-        if (jobs.length) {
-          const info = await a.execute("document.inspect", { depth: 0 });
-          const found = Array.isArray(info?.artboards) ? info.artboards[ab] : null;
-          if (!found || !(found.width > 0)) throw new Error(`Artboard ${ab + 1} was not found in the editor.`);
+        if (jobs.length || grid) {
+          const found = await artboardOf(ab);
+          if (!found) throw new Error(`Artboard ${ab + 1} was not found in the editor.`);
           abr = found;
+        }
+        // Multiple records per page: the first tag and the room for the rows and columns
+        let tag: Tag | null = null;
+        let gcols = 1;
+        let grows = 1;
+        if (grid) {
+          if (!firstTag) await setTagFromSelection();
+          tag = firstTag;
+          if (!tag) throw new Error("Select the first tag in the editor, then press “Use selection as first tag”.");
+          if (tag.ab !== ab) throw new Error(`The first tag is on artboard ${tag.ab + 1} but the template artboard is ${ab + 1}.`);
+          const f = fitOf(tag, abr);
+          fitBox.textContent = fitText(f);
+          fitBox.className = f.ok ? "ok" : "bad";
+          if (!f.ok) throw new Error(fitText(f));
+          gcols = f.cols;
+          grows = f.rows;
+        }
+        if (jobs.length) {
           const errs: string[] = [];
           for (const b of jobs) {
             const col = headers.indexOf(b.field);
@@ -748,10 +843,6 @@ export function initDataMerge(): void {
         } else if (bcs.length) {
           say(`No barcode is placed on artboard ${ab + 1}.`);
         }
-        const PW = num("dm-pw", 210) * MM;
-        const PH = num("dm-ph", 297) * MM;
-        const MG = num("dm-mg", 10) * MM;
-        const GP = num("dm-gp", 3) * MM;
         for (let i = from; i <= to; i++) {
           say(`Creating record ${i - from + 1} of ${to - from + 1}…`);
           await a.execute("dataset.select", { name: names[i - 1] });
@@ -774,26 +865,28 @@ export function initDataMerge(): void {
             const [p] = await out.copyPages(src, [0]);
             out.addPage(p);
           } else {
+            // only the tag is cut out of the artboard page and put into its place in the grid
+            const sp = src.getPage(0);
+            const { width: pw, height: ph } = sp.getSize();
+            const k = pw / abr.width;
+            const bw = tag!.w * k;
+            const bh = tag!.h * k;
+            const l0 = (tag!.x - abr.x) * k;
+            const t0 = (tag!.y - abr.y) * k;
+            const box = { left: l0, right: l0 + bw, bottom: ph - t0 - bh, top: ph - t0 };
             let emb: Awaited<ReturnType<PDFDocument["embedPage"]>>;
             try {
-              [emb] = await out.embedPdf(src, [0]);
+              [emb] = await out.embedPages([sp], [box]);
             } catch {
               const [cp] = await out.copyPages(src, [0]); // some PDFs only embed this way
-              emb = await out.embedPage(cp);
+              emb = await out.embedPage(cp, box);
             }
-            if (i === from) {
-              tw = emb.width;
-              th = emb.height;
-              cols = Math.floor(num("dm-cols", 0)) || Math.max(1, Math.floor((PW - 2 * MG + GP) / (tw + GP)));
-              const rows = Math.floor(num("dm-rows", 0)) || Math.max(1, Math.floor((PH - 2 * MG + GP) / (th + GP)));
-              perPage = cols * rows;
-              if (tw > PW - 2 * MG || th > PH - 2 * MG) throw new Error("One record is bigger than the page. Make the page larger or the margin smaller.");
-            }
-            if (slot % perPage === 0) pg = out.addPage([PW, PH]);
-            const k = slot % perPage;
-            const c = k % cols;
-            const rr = Math.floor(k / cols);
-            pg!.drawPage(emb, { x: MG + c * (tw + GP), y: PH - MG - th - rr * (th + GP) });
+            const perPage = gcols * grows;
+            if (slot % perPage === 0) pg = out.addPage([pw, ph]);
+            const n = slot % perPage;
+            const c = n % gcols;
+            const rr = Math.floor(n / gcols);
+            pg!.drawPage(emb, { x: l0 + c * (bw + num("dm-gx", 0) * MM * k), y: ph - t0 - bh - rr * (bh + num("dm-gy", 0) * MM * k) });
             slot++;
           }
           if (i % 5 === 0) await new Promise((res) => setTimeout(res, 0));

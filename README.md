@@ -108,3 +108,7 @@ Data Merge panel: a ☰ menu (Select Data Source, Remove Data Source, Create Mer
 - Files dragged from a folder into the Vector Editor now open/place (the window no longer swallows the drop).
 - "Recent Files" menu in the top bar: the last 12 files opened or dropped in the editor, kept between runs.
 - Create Merged PDF: the result or error message now stays visible; "several records per page" has a fallback for PDFs that cannot be embedded directly.
+
+## v1.11.7
+- The "Recent Files" button is removed from the top bar.
+- Data Merge: "Multiple records per page". The tag you select in the template is the first one; rows, columns and gaps (mm) lay out the others from it. If the artboard has no room, the panel shows how much more width/height is needed.

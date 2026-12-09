@@ -1,6 +1,5 @@
 import "./style.css";
 import { initDataMerge } from "./datamerge";
-import { initRecents } from "./recents";
 import { initFonts } from "./fonts";
 import { initLicenseUi } from "./licenseui";
 import { effectiveRatio, autoRatio } from "./engine/cost";
@@ -569,5 +568,4 @@ renderResults();
 }
 initFonts();
 initDataMerge();
-initRecents();
 initLicenseUi();
