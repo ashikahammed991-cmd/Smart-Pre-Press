@@ -261,6 +261,17 @@ export function initDataMerge(): void {
   let names: string[] = [];
   let records: string[][] = [];
   const bcs: BcBind[] = [];
+  // barcode list changes are not editor steps: keep our own undo stack, tied to the editor's history length
+  const hostUndo: Array<{ snap: BcBind[]; len: Promise<number> }> = [];
+  const pushHost = (): void => {
+    const snap = bcs.map((b) => ({ ...b }));
+    const len = (async () => {
+      const h = await histLen();
+      return h === pvEnd && pvBase >= 0 ? pvBase : h;
+    })();
+    hostUndo.push({ snap, len });
+    if (hostUndo.length > 100) hostUndo.shift();
+  };
   const boundSet = new Set<string>(); // fields that were linked to an object in the editor
   const fieldRows = new Map<string, HTMLElement>();
   let headers: string[] = [];
@@ -335,7 +346,10 @@ export function initDataMerge(): void {
       del.title = "Remove this barcode";
       del.addEventListener("click", () => {
         const i = bcs.indexOf(b);
-        if (i >= 0) bcs.splice(i, 1);
+        if (i >= 0) {
+          pushHost();
+          bcs.splice(i, 1);
+        }
         void refreshBarcodes();
         void redrawPreview();
       });
@@ -420,6 +434,7 @@ export function initDataMerge(): void {
       const flat = sb.height < sb.width * 0.3;
       const item: BcBind = { field, type, ab, x: sb.x, y: sb.y, w: sb.width, h: sb.height, mode: flat ? "above" : "fill", wMm: 40, hMm: 12 };
       const same = bcs.findIndex((b) => b.field === field && Math.abs(b.x - item.x) < 0.5 && Math.abs(b.y - item.y) < 0.5);
+      pushHost();
       if (same >= 0) bcs[same] = item;
       else bcs.push(item);
       say(`${typeById(type)?.label} barcode set for “${labelOf(field)}” on artboard ${ab + 1}.`);
@@ -634,6 +649,7 @@ export function initDataMerge(): void {
         count = 0;
         cur = 0;
         bcs.length = 0;
+        hostUndo.length = 0;
         boundSet.clear();
         fieldRows.clear();
         $("dm-fields").textContent = "";
@@ -670,6 +686,7 @@ export function initDataMerge(): void {
         headers = rows[0];
         records = rows.slice(1);
         bcs.length = 0;
+        hostUndo.length = 0;
         names = Array.isArray(res?.names) ? (res.names as string[]) : rows.slice(1).map((_, i) => `Data Set ${i + 1}`);
         count = names.length;
         $("dm-info").textContent = `${f.name}: ${count} records, ${headers.length} fields.`;
@@ -836,6 +853,14 @@ export function initDataMerge(): void {
         return;
       }
       const h = await histLen();
+      const top = hostUndo[hostUndo.length - 1];
+      if (top && (await top.len) === (h === pvEnd && pvBase >= 0 ? pvBase : h)) {
+        hostUndo.pop();
+        bcs.length = 0;
+        bcs.push(...top.snap);
+        void refreshBarcodes();
+        return;
+      }
       if (pvIds.length && h === pvEnd && pvBase >= 0) {
         for (let n = h - pvBase; n > 0; n--) await ed.execute("edit.undo", {});
       }
@@ -850,7 +875,11 @@ export function initDataMerge(): void {
   const onKey = (e: KeyboardEvent): void => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     const t = e.target as HTMLElement | null;
-    if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && (t.ownerDocument === document)) return;
+    if (t && t.ownerDocument === document) {
+      const ty = (t as HTMLInputElement).type;
+      const typing = t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && !/^(checkbox|radio|button|range|file)$/.test(ty));
+      if (typing) return; // text boxes keep their own undo
+    }
     const k = e.key.toLowerCase();
     if (k === "z" && !e.shiftKey) void doUndo(false);
     else if (k === "y" || (k === "z" && e.shiftKey)) void doUndo(true);

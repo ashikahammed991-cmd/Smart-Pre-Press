@@ -117,3 +117,6 @@ Data Merge panel: a ☰ menu (Select Data Source, Remove Data Source, Create Mer
 - Multiple records per page: "Preview on artboard" shows an outline for every tag slot (blue = fits, red = outside the artboard). It is removed automatically before the merged PDF is made.
 - Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) work while Data Merge is open; preview drawing is taken back first so one Ctrl+Z undoes your last real step.
 - Ctrl+click selects the single object inside a group.
+
+## v1.11.9
+- Ctrl+Z also works when a checkbox/button in the Data Merge panel has focus, and it undoes barcode assignments/removals (our own undo stack, interleaved with the editor's history).
