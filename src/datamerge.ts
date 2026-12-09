@@ -718,6 +718,14 @@ export function initDataMerge(): void {
                 const r = await ed.execute("variable.bind", { variable: label });
                 const ok = !!(r && (r.bound?.length ?? r.bound));
                 const already = !!(r && r.already?.length);
+                if (!ok && already) {
+                  // clicking a field that is already linked to the selected object unlinks it
+                  await ed.execute("variable.unbind", { variable: label });
+                  boundSet.delete(h);
+                  updateMarks();
+                  say(`Unlinked “${label}”.`);
+                  return;
+                }
                 if (ok || already) {
                   boundSet.add(h);
                   updateMarks();

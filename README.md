@@ -120,3 +120,6 @@ Data Merge panel: a ☰ menu (Select Data Source, Remove Data Source, Create Mer
 
 ## v1.11.9
 - Ctrl+Z also works when a checkbox/button in the Data Merge panel has focus, and it undoes barcode assignments/removals (our own undo stack, interleaved with the editor's history).
+
+## v1.11.10
+- Clicking a field that is already linked to the selected object unlinks it (undo with Ctrl+Z).
